@@ -1,5 +1,7 @@
 # CEX 交易所系统学习材料（以币安为例）
 
+**[📖 在线手册（GitHub Pages）](https://ocean-8848.github.io/web3-CEX-101/)** · 目录、全文搜索、流程图放大、学习进度和思考题参考答案都在里面。
+
 > 目标：由浅入深，理解中心化交易所（CEX）的**底层系统逻辑**和**业务/商业逻辑**。
 > 形式：Markdown 章节（文字 + Mermaid 图）+ HTML 交互实验（按钮、滑块、动画）。
 > 风格：80% 遵循 ASD-STE100 受控语言（短句、主动语态、一词一义），20% 用比喻和案例。见 [WRITING-GUIDE.md](docs/WRITING-GUIDE.md)。
@@ -155,3 +157,24 @@ flowchart TD
 - **币安公开事实**：来自币安官网、API 文档、公告和公开新闻。
 - **业界通用做法**：交易所普遍采用的设计。币安内部实现未公开时使用此标注。
 想看这些机制在代码里怎样落地，见 [practice/](practice/README.md)：里面有一个可以运行的 CEX Demo，以及每章知识点到 Demo 代码的对照。
+
+## 6. 在线手册：构建与发布
+
+阅读地址：<https://ocean-8848.github.io/web3-CEX-101/>（由 `gh-pages` 分支提供）。
+
+本地构建：
+
+```bash
+cd tools/build-site
+npm install
+node build.mjs      # 产物在 tools/build-site/dist/
+```
+
+发布：把 `dist/` 的内容整体推到 `gh-pages` 分支的根目录，GitHub Pages 会自动更新。`dist/index.html` 是主页面，`interactive/` 和 `slides/` 作为附属文件一起上传。
+
+```bash
+git worktree add /tmp/cex-pages gh-pages   # 或直接 clone gh-pages
+cp -R tools/build-site/dist/. /tmp/cex-pages/
+touch /tmp/cex-pages/.nojekyll
+cd /tmp/cex-pages && git add -A && git commit -m "Publish learning site" && git push origin gh-pages
+```
