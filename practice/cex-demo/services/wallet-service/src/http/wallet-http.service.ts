@@ -39,6 +39,8 @@ import type {
 } from "../domain/types.js";
 import type { WalletRepository } from "../domain/repository.js";
 import { HttpCustodyClient } from "../infrastructure/http-custody-client.js";
+import { parseWithdrawalRiskDecisionMode } from "../domain/risk-decision-client.js";
+import { HttpRiskDecisionClient } from "../infrastructure/http-risk-decision-client.js";
 import { HttpIdentityClient } from "../infrastructure/http-identity-client.js";
 import { HttpLedgerClient } from "../infrastructure/http-ledger-client.js";
 import { ConsoleWalletNotificationTransport } from "../infrastructure/console-wallet-notification-transport.js";
@@ -116,7 +118,15 @@ export class WalletHttpService implements OnModuleInit, OnModuleDestroy {
             onError: (error) =>
               console.warn(`[wallet-service] control switches unavailable: ${error instanceof Error ? error.message : String(error)}`)
           }
-        )
+        ),
+        // Withdrawal decision from risk-service: off (default) | shadow | enforce.
+        riskDecision: {
+          mode: parseWithdrawalRiskDecisionMode(process.env.WITHDRAWAL_RISK_DECISION_MODE),
+          client: new HttpRiskDecisionClient(
+            process.env.WALLET_RISK_SERVICE_URL ?? "http://127.0.0.1:3008",
+            Number(process.env.WITHDRAWAL_RISK_DECISION_TIMEOUT_MS ?? "1500")
+          )
+        }
       },
       new HttpIdentityClient(
         process.env.IDENTITY_SERVICE_BASE_URL ?? "http://127.0.0.1:3005"

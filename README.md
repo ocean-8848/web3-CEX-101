@@ -14,6 +14,7 @@ web3-CEX-101/
 │   ├── chapters/         主线 01–13 章
 │   ├── products/         下篇 · 产品深潜 P01–P11
 │   ├── backstage/        下篇 · 幕后核心 B01–B12
+│   ├── risk-impl/        下篇 · 风控实现 R01–R10（第一期：R01、R04、R05、R08）
 │   └── WRITING-GUIDE.md  写作规范
 ├── interactive/          交互实验（HTML，浏览器直接打开）
 ├── slides/               讲解幻灯片 40 集（视频画面源文件）
@@ -55,7 +56,10 @@ flowchart TD
     subgraph L7["第七层 · 幕后核心：看不见的防线"]
         B["B01–B12 合规、安全、对账、风控、金库、应急、牌照、税务隐私、事故库"]
     end
-    L1 --> L2 --> L3 --> L4 --> L5 --> L6 --> L7
+    subgraph L8["第八层 · 风控实现：把风控系统写出来"]
+        R["R01–R10 落地路线、规则引擎、决策服务、提币与账户（第一期）"]
+    end
+    L1 --> L2 --> L3 --> L4 --> L5 --> L6 --> L7 --> L8
 ```
 
 读图要点：
@@ -63,7 +67,7 @@ flowchart TD
 - 先读第一层，建立全局地图。后面每一章都是地图上的一个节点。
 - 第二层和第三层是交易所的"心脏"。资金正确性优先于交易速度。
 - 第四、五层依赖前面的概念。例如合约强平依赖账本、撮合和风控。
-- 第六、七层是"下篇"：第六层把主站每个产品拆成"底层逻辑卡"；第七层讲用户看不见、但决定交易所生死的系统。
+- 第六、七、八层是"下篇"：第六层把主站每个产品拆成"底层逻辑卡"；第七层讲用户看不见、但决定交易所生死的系统；第八层是第七层风控部分的施工手册，每章对照 Demo 代码。
 
 ## 2. 章节目录
 
@@ -116,6 +120,17 @@ flowchart TD
 | B11 | [安全工程](docs/backstage/B11-security-engineering.md) | — |
 | B12 | [安全事故案例库](docs/backstage/B12-incident-casebook.md) | [事故案例浏览器](interactive/incident-explorer.html) |
 
+### 下篇 · 风控实现（[docs/risk-impl/](docs/risk-impl/README.md)）
+
+| # | 主题 | 交互实验 |
+|---|---|---|
+| R01 | [风控系统全景与落地路线](docs/risk-impl/R01-roadmap.md) | — |
+| R04 | [规则引擎实现](docs/risk-impl/R04-rule-engine.md) | [风控规则实验室](interactive/risk-rules-lab.html) |
+| R05 | [决策服务实现](docs/risk-impl/R05-decision-service.md) | [风控决策流水线](interactive/risk-pipeline-lab.html) |
+| R08 | [场景实现：提币与账户](docs/risk-impl/R08-withdrawal-account.md) | [盗号攻防实验](interactive/ato-defense.html) |
+
+R02、R03、R06、R07、R09、R10 在后续两期补齐，见 [docs/risk-impl/README.md](docs/risk-impl/README.md)。
+
 ### 讲解幻灯片与视频 · 40 集（[slides/](slides/index.html)）
 
 主线 17 集 + 幕后核心 B01–B12 + 产品深潜 P01–P11，每集一个可翻页的动画讲解页，讲稿写在页面里。浏览器打开 [slides/index.html](slides/index.html) 选集，→ 键逐步播放，N 键显示讲稿。
@@ -139,6 +154,7 @@ flowchart TD
 | 产品 / 运营 / 投资研究 | 01 → 02 → 07 → 10 → 11 → 12 → 13 → P01–P11 | 业务逻辑、收入来源、风险事件 |
 | 后端 / 架构工程师 | 01 → 02 → 05 → 06 → 07 → 04 → 08 → 09 → 13 → B04 → B02 | 账本一致性、撮合确定性、异步补偿、对账 |
 | 风控 / 合规 / 安全 | 01 → 03 → 04 → 09 → 10 → 13 → B01–B12 | 身份、资金安全、强平、事故复盘、幕后防线 |
+| 风控工程师 | 09 → B03 → B05 → B08 → R01 → R05 → R04 → R08 | 决策结构、决策日志、规则上线门禁、提币接入 |
 
 ## 4. 怎么用交互实验
 

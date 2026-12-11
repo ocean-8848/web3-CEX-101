@@ -12,7 +12,8 @@ export class RiskExceptionFilter implements ExceptionFilter {
     if (exception instanceof RiskServiceError) {
       response.status(exception.statusCode).json({
         code: exception.code,
-        message: exception.message
+        message: exception.message,
+        ...(exception.decisionId ? { decisionId: exception.decisionId } : {})
       });
       return;
     }

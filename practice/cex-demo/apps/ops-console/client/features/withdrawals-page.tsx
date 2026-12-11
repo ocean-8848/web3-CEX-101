@@ -28,7 +28,7 @@ import {
 import { useOpsAction, useOpsQuery } from "../state/hooks.js";
 import { useSession } from "../state/session.js";
 import { AssetOptions } from "../components/market-options.js";
-import { RISK_LEVEL_OPTIONS, RiskBadge, RiskReasonList } from "../components/risk-badge.js";
+import { RISK_LEVEL_OPTIONS, RiskBadge, RiskDecisionSummary, RiskReasonList, type StoredRiskDecision } from "../components/risk-badge.js";
 
 const PAGE_SIZE = 20;
 
@@ -530,6 +530,8 @@ function WithdrawalDrawer(props: {
               <p className="muted small">
                 规则评分：黑名单 → 拦截；混币 / 高风险标签 +70；首次地址 +10、首次且大额 +40、地址簿新地址 +30；白名单或曾成功提现的地址不加分。≥60 高风险（双人复核），≥30 中风险。
               </p>
+              <h4>风控决策（risk-service）</h4>
+              <RiskDecisionSummary decision={data.metadata?.riskDecision as StoredRiskDecision | undefined} />
             </section>
 
             {pending ? (

@@ -22,3 +22,16 @@ export interface SetMarketStatusRequestDto {
   reason?: string;
   operator?: string;
 }
+
+export interface DecideWithdrawalRiskRequestDto {
+  withdrawalId: string;
+  userId: string;
+  assetCode: string;
+  network: string;
+  amount: string;
+  riskScore: number;
+  riskLevel: "low" | "medium" | "high" | "blocked";
+  riskReasonCodes?: string[];
+  requiredApprovals: number;
+  mode?: "enforce" | "shadow";
+}

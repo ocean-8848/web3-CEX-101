@@ -14,3 +14,8 @@ export * from "./application/control-switch-service.js";
 export * from "./domain/control-switches.js";
 export * from "./infrastructure/in-memory-control-switch-repository.js";
 export * from "./infrastructure/postgres-control-switch-repository.js";
+export * from "./application/risk-decision-service.js";
+export * from "./domain/decision.js";
+export * from "./domain/withdrawal-decision.js";
+export * from "./infrastructure/in-memory-risk-decision-repository.js";
+export * from "./infrastructure/postgres-risk-decision-repository.js";

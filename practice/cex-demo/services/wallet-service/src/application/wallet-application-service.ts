@@ -44,6 +44,11 @@ import {
   type WithdrawalRiskAssessment,
   type WithdrawalRiskRules
 } from "../domain/withdrawal-risk.js";
+import {
+  RISK_ENGINE_OPERATOR,
+  type WithdrawalRiskDecisionClient,
+  type WithdrawalRiskDecisionMode
+} from "../domain/risk-decision-client.js";
 import type {
   AddAddressBlacklistEntryCommand,
   CreateSecurityNotificationCommand,
@@ -92,6 +97,17 @@ interface ServiceOptions {
    * pause, API write freeze). Unset = no switch is ever active (unit tests).
    */
   controlSwitches?: ControlSwitchReader;
+  /**
+   * Withdrawal decision from risk-service. off (default): no call.
+   * shadow: call and store the decision in metadata only.
+   * enforce: allow auto-approves a low risk single approval withdrawal,
+   * deny rejects it, anything else stays in the manual review queue.
+   * A failed call never approves: the withdrawal stays in manual review.
+   */
+  riskDecision?: {
+    mode: WithdrawalRiskDecisionMode;
+    client?: WithdrawalRiskDecisionClient;
+  };
 }
 
 interface InternalWithdrawalValidationResult extends WithdrawalValidationResult {
@@ -137,6 +153,8 @@ export class WalletApplicationService {
   private readonly withdrawalConfirmationThreshold: number;
   private readonly withdrawalValidationRules: WithdrawalValidationRules;
   private readonly controlSwitches?: ControlSwitchReader;
+  private readonly riskDecisionMode: WithdrawalRiskDecisionMode;
+  private readonly riskDecisionClient?: WithdrawalRiskDecisionClient;
 
   constructor(
     private readonly repository: WalletRepository,
@@ -152,6 +170,8 @@ export class WalletApplicationService {
     this.withdrawalConfirmationThreshold = options.withdrawalConfirmationThreshold ?? 12;
     this.withdrawalValidationRules = options.withdrawalValidationRules ?? {};
     this.controlSwitches = options.controlSwitches;
+    this.riskDecisionClient = options.riskDecision?.client;
+    this.riskDecisionMode = this.riskDecisionClient ? (options.riskDecision?.mode ?? "off") : "off";
   }
 
   async createDepositAddress(command: CreateDepositAddressCommand): Promise<WalletAddress> {
@@ -417,10 +437,14 @@ export class WalletApplicationService {
       );
     }
 
-    const finalRecord: WithdrawalRecord = {
+    const frozenRecord: WithdrawalRecord = {
       ...initialRecord,
       frozenAmount
     };
+    const riskDecision = await this.requestRiskDecision(frozenRecord);
+    const finalRecord: WithdrawalRecord = riskDecision
+      ? { ...frozenRecord, metadata: { ...frozenRecord.metadata, riskDecision } }
+      : frozenRecord;
 
     await this.persistWithdrawalTransition({
       after: finalRecord,
@@ -430,10 +454,101 @@ export class WalletApplicationService {
       notifications: ["withdrawal.requested"],
       metadata: {
         source: "wallet-service",
-        trigger: "requestWithdrawal"
+        trigger: "requestWithdrawal",
+        ...(riskDecision ? { riskDecisionId: riskDecision.decisionId, riskAction: riskDecision.action } : {})
       }
     });
+
+    if (this.riskDecisionMode === "enforce" && riskDecision) {
+      return this.enforceRiskDecision(finalRecord, riskDecision);
+    }
     return finalRecord;
+  }
+
+  /**
+   * Asks risk-service for a decision. Returns undefined when the integration is
+   * off. A failure is stored as a degraded entry; it never blocks the request
+   * and never approves it.
+   */
+  private async requestRiskDecision(record: WithdrawalRecord): Promise<Record<string, unknown> | undefined> {
+    if (this.riskDecisionMode === "off" || !this.riskDecisionClient) {
+      return undefined;
+    }
+    const decidedAt = this.now().toISOString();
+    try {
+      const result = await this.riskDecisionClient.decideWithdrawal({
+        withdrawalId: record.withdrawalId,
+        userId: record.userId,
+        assetCode: record.assetCode,
+        network: record.network,
+        amount: record.amount,
+        riskScore: record.riskScore ?? 0,
+        riskLevel: record.riskLevel ?? "low",
+        riskReasonCodes: (record.riskReasons ?? []).map((reason) => reason.code),
+        requiredApprovals: readApprovalPolicy(record.metadata, { requiredApprovals: 1 }).requiredApprovals,
+        mode: this.riskDecisionMode
+      });
+      return {
+        mode: this.riskDecisionMode,
+        decisionId: result.decisionId,
+        action: result.action,
+        reasonCodes: result.reasons.map((reason) => reason.code),
+        ruleSetVersion: result.ruleSetVersion,
+        decidedAt
+      };
+    } catch (error) {
+      return {
+        mode: this.riskDecisionMode,
+        degraded: true,
+        action: "review",
+        error: error instanceof Error ? error.message : "unknown risk decision error",
+        decidedAt
+      };
+    }
+  }
+
+  /**
+   * enforce mode. Only allow and deny change the state; the wallet checks the
+   * policy again so that a wrong allow can never skip a dual approval.
+   */
+  private async enforceRiskDecision(
+    record: WithdrawalRecord,
+    riskDecision: Record<string, unknown>
+  ): Promise<WithdrawalRecord> {
+    const action = riskDecision.action;
+    const decisionId = typeof riskDecision.decisionId === "string" ? riskDecision.decisionId : undefined;
+    if (!decisionId || riskDecision.degraded === true) {
+      return record;
+    }
+
+    if (action === "deny") {
+      return this.rejectWithdrawal({
+        withdrawalId: record.withdrawalId,
+        reviewedBy: RISK_ENGINE_OPERATOR,
+        reason: `Rejected by risk decision ${decisionId}`
+      });
+    }
+
+    // Without a stored policy, assume two approvals (fail safe).
+    const requiredApprovals = readApprovalPolicy(record.metadata, { requiredApprovals: 2 }).requiredApprovals;
+    if (action !== "allow" || requiredApprovals !== 1 || record.riskLevel !== "low") {
+      return record;
+    }
+
+    try {
+      return await this.approveWithdrawal({
+        withdrawalId: record.withdrawalId,
+        reviewedBy: RISK_ENGINE_OPERATOR,
+        note: `Auto-approved by risk decision ${decisionId}`
+      });
+    } catch (error) {
+      // A pause switch or a custody error leaves the withdrawal for ops; the
+      // user request itself has succeeded.
+      console.warn(
+        `[wallet-service] auto-approve of ${record.withdrawalId} failed: ${error instanceof Error ? error.message : String(error)}`
+      );
+      return (await this.repository.findWithdrawalById(record.withdrawalId)) ?? record;
+    }
   }
 
   async getWithdrawal(withdrawalId: string): Promise<WithdrawalRecord | null> {

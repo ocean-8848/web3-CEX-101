@@ -38,6 +38,15 @@
   - 账户可用余额
 - 买单锁 `quote`，卖单锁 `base`；止损限价按委托价计算，止损市价买单按 `触发价 × 数量 × (1 + maxPriceDeviationRatio)` 计算
 
+决策结构与决策日志（`src/domain/decision.ts`、`src/application/risk-decision-service.ts`）:
+
+- 每次风控判断返回一个 `RiskDecision`：动作 `allow` / `challenge` / `review` / `hold` / `deny`（从弱到强，多条规则命中时取最强），加上原因码 `reasons[]`、规则集版本 `ruleSetVersion`、模式 `enforce` / `shadow`、`degraded`（来自降级路径）、耗时和输入快照
+- 每一行写入决策日志 `risk_decisions`（[sql/002_risk_decisions.sql](sql/002_risk_decisions.sql)，只追加）。回放、影子对比、案件复核和审计都读这张表
+- `POST /api/v1/risk/orders/validate`：响应保留原有字段，新增 `decision`（`spot-order-v1`）。校验通过记 `allow`；`RiskServiceError` 记 `deny`，原因码就是错误码，错误响应体带 `decisionId`；其他异常记 `deny` 且 `degraded: true`（fail-closed）。日志写入失败只告警，不影响下单校验
+- `POST /api/v1/risk/withdrawals/decide`：提币决策，规则集 `withdrawal-v1`（`src/domain/withdrawal-decision.ts`）。输入是 wallet-service 已算好的 KYT 结果和审批策略；规则：`blocked → deny`，`high` / `medium` → `review`，需要双人审批 → `review`，同一用户 24 小时内提币决策数 ≥ 5 → `review`（速度特征，来自决策日志），其余 `allow`。同一 `withdrawalId` 重复调用返回第一次的决策（幂等）。决策日志写不进去时返回错误，调用方按人工审核处理
+- `GET /api/v1/risk/decisions?scene=&userId=&referenceId=&action=&since=&limit=` 按时间倒序查决策日志，`GET /api/v1/risk/decisions/:decisionId` 查单条
+- 对应章节：CEX 101 `R05 决策服务实现`、`R08 场景实现：提币与账户`
+
 市场监控（`src/domain/surveillance.ts`、`src/application/surveillance-service.ts`）:
 
 - 每 `RISK_SURVEILLANCE_INTERVAL_MS`（默认 60 秒，启动后约 10 秒首扫）从 `order-service` 的 `GET /api/v1/surveillance/activity` 读取最近 `RISK_SURVEILLANCE_LOOKBACK_MS`（默认 1 小时）的成交，以及“名义金额 ≥ 阈值、未成交、在 N 秒内撤销”的委托
@@ -61,7 +70,7 @@
 
 运行脚本:
 
-- `pnpm --filter @web3-cex/risk-service db:prepare`（建 `risk_market_status_overrides`、市场监控 `risk_surveillance_alerts` / `risk_surveillance_alert_events` 与紧急开关 `risk_control_switches` / `risk_control_switch_events` 表，基线为 [sql/001_schema.sql](sql/001_schema.sql)，只执行尚未记录在 `schema_migrations` 的文件；已包含在根目录 `pnpm db:prepare:core`）
+- `pnpm --filter @web3-cex/risk-service db:prepare`（建 `risk_market_status_overrides`、决策日志 `risk_decisions`、市场监控 `risk_surveillance_alerts` / `risk_surveillance_alert_events` 与紧急开关 `risk_control_switches` / `risk_control_switch_events` 表，基线为 [sql/001_schema.sql](sql/001_schema.sql)，只执行尚未记录在 `schema_migrations` 的文件；已包含在根目录 `pnpm db:prepare:core`）
 - `pnpm --filter @web3-cex/risk-service build`
 - `pnpm --filter @web3-cex/risk-service start`
 - `pnpm --filter @web3-cex/risk-service test`
@@ -78,7 +87,8 @@
 - `RISK_MARKET_DATA_URL`（实时参考价来源，默认 market-data-service）
 - `RISK_REFERENCE_PRICE_MODE`（设为 `configured` 时只用配置值）
 - `RISK_REFERENCE_PRICE_<BASE>_<QUOTE>`（可选，覆盖配置中的 `referencePrice`，如 `RISK_REFERENCE_PRICE_SOL_USDT`）
-- `RISK_MARKET_STATUS_STORE`（`postgres` 默认 / `memory`，紧急开关使用同一模式）、`RISK_MARKET_STATUS_CACHE_MS`（默认 `1000`）、`RISK_CONTROL_SWITCH_CACHE_MS`（默认 `1000`）、`DATABASE_URL` / `PG*`
+- `RISK_WITHDRAWAL_VELOCITY_WINDOW_MS`（默认 `86400000`）/ `RISK_WITHDRAWAL_VELOCITY_REVIEW_COUNT`（默认 `5`）：`withdrawal-v1` 的速度规则
+- `RISK_MARKET_STATUS_STORE`（`postgres` 默认 / `memory`，紧急开关和决策日志使用同一模式）、`RISK_MARKET_STATUS_CACHE_MS`（默认 `1000`）、`RISK_CONTROL_SWITCH_CACHE_MS`（默认 `1000`）、`DATABASE_URL` / `PG*`
 - `ORDER_SERVICE_BASE_URL`（市场监控数据源，默认 `http://127.0.0.1:3009`）
 - `RISK_SURVEILLANCE_ENABLED`（默认开启，`false` 关闭定时扫描）、`RISK_SURVEILLANCE_INTERVAL_MS`（默认 `60000`）、`RISK_SURVEILLANCE_STORE`（`memory` 时告警存内存）
 - `RISK_SURVEILLANCE_LOOKBACK_MS`、`RISK_SURVEILLANCE_WASH_MIN_TRADES`、`RISK_SURVEILLANCE_WASH_WINDOW_MS`

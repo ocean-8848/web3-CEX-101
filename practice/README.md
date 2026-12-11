@@ -199,20 +199,22 @@ Demo与本章的差距：
 | 交易前：余额 | ✅ 已实现。调用 ledger-service 查询可用余额，返回需冻结的资产和金额 | `services/risk-service/src/application/risk-application-service.ts` |
 | 交易前：价格保护带 | ✅ 已实现。`maxPriceDeviationRatio` 为 0.2（即 ±20%） | `packages/domain/src/index.ts` 的 `SPOT_MARKET_DEFINITIONS` |
 | 交易前：精度与最小数量 | ✅ 已实现。`minQuantity`、`priceStep`、`quantityStep` | 同上 |
-| 交易前：参考价 | ⚠️ 来自环境变量 `RISK_REFERENCE_PRICE_*`，不是实时行情 | `services/risk-service/README.md` |
+| 交易前：参考价 | ✅ 已实现。先读 market-data-service 的最新成交价，再读盘口中间价；读不到时回落到配置值（`config/markets.json` 或 `RISK_REFERENCE_PRICE_*`），响应里的 `referencePriceSource` 标明来源。没有"参考价过期即暂停" | `services/risk-service/src/infrastructure/http-market-data-reference-price-provider.ts` |
 | 限频 | ✅ 已实现。API 网关用**固定窗口计数器**：窗口 60 秒，匿名 30 次，已认证 120 次；超限返回 429 | `services/api-gateway/src/infrastructure/redis-rate-limiter.ts` |
 | 资金：提币审核 | ✅ 已有状态 `under_review` 和人工审核动作 | `services/wallet-service/src/domain/types.ts` |
 | 资金：限额、黑名单、KYT | ✅ 单笔 / 日累计限额和 KYC 分级限额；简化 KYT：规则评分（黑名单 → 拦截，混币 / 高风险标签 +70，首次地址 +10、首次且大额 +40、地址簿新地址 +30，白名单 / 已用过的地址不加分），≥60 高风险强制双人复核；运营后台「用户与资产 → 地址黑名单」维护黑名单（带原因、审计、`ops.risk.manage` 权限），新加入的地址会自动拒绝待审核提现并解冻资金。没有接入真实 KYT 供应商，地址标签是演示数据 | `services/wallet-service/src/domain/withdrawal-risk.ts`、`withdrawal-policy.ts`；`docs/security.md` 第 2.7 节 |
-| 交易中：STP、刷量监察 | ❌ 未实现 | — |
+| 交易中：STP | ✅ 已实现。撮合引擎支持 `stpMode`：`expire_taker` / `expire_maker` / `expire_both`，同账户自成交时按模式过期订单 | `engines/matching-engine/src/main.rs`；`services/risk-service` 校验 `stpMode` 取值 |
+| 交易中：刷量与操纵监察 | ⚠️ 已实现分钟级批量扫描：对敲、成交集中、幌骗、价格异动 4 个检测器，告警可确认或忽略；不是流式，没有关联账户图 | `services/risk-service/src/domain/surveillance.ts`、`src/application/surveillance-service.ts` |
+| 决策结构与决策日志 | ✅ 已实现。动作 `allow` / `challenge` / `review` / `hold` / `deny` + 原因码 + 规则集版本；每次下单校验和提币决策写一行 `risk_decisions` | `services/risk-service/src/domain/decision.ts`、`src/application/risk-decision-service.ts`；见 [R05](../docs/risk-impl/R05-decision-service.md) |
+| 资金：提币风控决策 | ✅ 已实现，默认关闭。`WITHDRAWAL_RISK_DECISION_MODE=shadow` 只记录；`enforce` 时低风险单人审批的提币自动放行，`deny` 自动拒绝，其余进人工队列 | `services/wallet-service/src/application/wallet-application-service.ts` 的 `requestWithdrawal`；见 [R08](../docs/risk-impl/R08-withdrawal-account.md) |
 | 账户：设备与盗号检测 | ⚠️ 已实现登录记录、新设备识别与站内提醒、按设备吊销会话、登录失败临时锁定、可选的新设备提现锁（默认关闭）；没有设备指纹、IP 信誉和异常登录评分 | `services/identity-service/src/application/login-security-service.ts`；`docs/security.md` 第 2.2 节 |
 
 如果要补齐，建议按以下顺序：
 
-1. 把参考价切换到 market-data-service 的实时价格，并加"参考价过期即暂停"。
-2. 把 wallet-service 内的规则评分接到真实 KYT 数据源（地址标签、资金来源多跳暴露），并支持影子模式试运行新规则。
+1. 加"参考价过期即暂停"：实时价超过 N 秒没有更新时，暂停该市场的市价单。
+2. 把 wallet-service 内的规则评分接到真实 KYT 数据源（地址标签、资金来源多跳暴露）。
 3. 把固定窗口限频改成令牌桶或滑动窗口。固定窗口在窗口边界允许 2 倍突发。
-4. 在撮合引擎加 STP 参数。
-5. 新增一个异步"市场监察"消费者，订阅成交事件。
+4. 把市场监控从 60 秒批量扫描改成订阅成交流（见 [风控实现篇](../docs/risk-impl/README.md) 第三期）。
 
 ### [10 合约与永续合约](../docs/chapters/10-derivatives-futures.md)
 
@@ -556,23 +558,20 @@ Demo的风控是**单个同步服务**，没有事件总线、特征库和模型
 
 | 本篇概念 | Demo位置 | 实现情况 |
 |---|---|---|
-| 交易前同步检查 | [`services/risk-service/src/application/risk-application-service.ts`](cex-demo/services/risk-service/src/application/risk-application-service.ts) 的 `validateSpotOrder` | 已实现：价格偏离、最小数量、可用余额；每项检查写入 `checks` 数组，相当于简化的原因码 |
-| 决策结果结构 | [`services/risk-service/src/domain/types.ts`](cex-demo/services/risk-service/src/domain/types.ts) 的 `RiskCheckResult` | 只有 `passed` / `failed` 两种状态，没有挑战、暂扣、审核 |
+| 交易前同步检查 | [`services/risk-service/src/application/risk-application-service.ts`](cex-demo/services/risk-service/src/application/risk-application-service.ts) 的 `validateSpotOrder` | 已实现：价格偏离、最小数量、可用余额；每项检查写入 `checks` 数组 |
+| 决策结果结构 | [`services/risk-service/src/domain/decision.ts`](cex-demo/services/risk-service/src/domain/decision.ts) 的 `RiskDecision` | 已实现：五种动作（`allow` / `challenge` / `review` / `hold` / `deny`），多条规则命中时取最强动作，附原因码和规则集版本。下单校验目前只产出 `allow` 和 `deny` |
 | 风控故障时的默认动作 | [`services/order-service/src/infrastructure/http-risk-client.ts`](cex-demo/services/order-service/src/infrastructure/http-risk-client.ts) | 风控返回非 2xx 时抛出 `RISK_UPSTREAM_FAILED`，订单不创建。效果上是 Fail-Closed，但没有显式的降级配置 |
 | 速度计数器 | [`services/api-gateway/src/infrastructure/redis-rate-limiter.ts`](cex-demo/services/api-gateway/src/infrastructure/redis-rate-limiter.ts) | Redis `INCR` 固定窗口计数。只用于限频，没有作为风控特征输出 |
-| 决策日志 | [`services/api-gateway/src/http/api-gateway-audit.interceptor.ts`](cex-demo/services/api-gateway/src/http/api-gateway-audit.interceptor.ts) | 记录请求、状态码和 `durationMs`。没有特征快照、规则版本、模型版本 |
-| 转审核与案件 | [`services/wallet-service/src/application/wallet-application-service.ts`](cex-demo/services/wallet-service/src/application/wallet-application-service.ts) 的 `requestWithdrawal` | 每笔提币初始 `reviewStatus` 都是 `pending`，即全部人工审核。没有风险分排序、案件合并、结论码 |
+| 决策日志 | [`services/risk-service/sql/002_risk_decisions.sql`](cex-demo/services/risk-service/sql/002_risk_decisions.sql)、`GET /api/v1/risk/decisions` | 已实现：每次决策一行，记输入快照、检查结果、原因码、规则集版本、模式、是否降级、耗时。没有模型版本；回放脚本未实现 |
+| 转审核与案件 | [`services/wallet-service/src/application/wallet-application-service.ts`](cex-demo/services/wallet-service/src/application/wallet-application-service.ts) 的 `requestWithdrawal` | `WITHDRAWAL_RISK_DECISION_MODE=enforce` 时，低风险且只需一人审批的提币由 `system:risk-engine` 自动放行，其余进人工队列；默认 `off` 时仍全部人工审核。没有风险分排序、案件合并、结论码 |
 | 事件总线、在线 / 离线特征库、图引擎 | — | 未实现 |
-| 规则 DSL、版本、影子、金丝雀、回测 | — | 未实现；风控参数来自环境变量和 `SPOT_MARKET_DEFINITIONS` |
+| 规则 DSL、版本、影子、金丝雀、回测 | [`services/risk-service/src/domain/withdrawal-decision.ts`](cex-demo/services/risk-service/src/domain/withdrawal-decision.ts) | 部分：规则仍写在代码里，但每条决策带规则集版本（`spot-order-v1`、`withdrawal-v1`）；提币决策支持影子模式。没有 DSL、金丝雀和回测 |
 | 模型服务、漂移监控 | — | 未实现 |
 
-如果要在Demo上补齐，建议顺序：
+第 1、2、4 步（五种动作和原因码、决策日志、提币入口调用风控）已经完成，见 [R05](../docs/risk-impl/R05-decision-service.md) 和 [R08](../docs/risk-impl/R08-withdrawal-account.md)。剩下的建议顺序：
 
-1. 让 `RiskCheckResult` 支持五种动作和原因码。
-2. 在 risk-service 写决策日志：输入、检查结果、参数版本。
-3. 把 api-gateway 的计数器扩展为按用户、按 IP 的速度特征，供提币风控读取。
-4. 在 wallet-service 提币入口调用风控打分。低分自动放行，高分转审核，替代"全部人工"。
-5. 为风控参数加版本号和影子开关，再做回测脚本（读决策日志重放）。
+1. 把 api-gateway 的计数器扩展为按用户、按 IP 的速度特征，供提币风控读取（目前提币速度特征直接数决策日志）。
+2. 把规则从代码搬到配置表（JSON DSL），带版本号；再做回测脚本，读 `risk_decisions` 重放（见 [R04](../docs/risk-impl/R04-rule-engine.md)）。
 
 ### [B09 全球监管与牌照对照：一个交易所，多套规则](../docs/backstage/B09-global-licensing.md)
 
@@ -643,3 +642,15 @@ Demo（[CEX Demo](cex-demo/)）是现货交易 MVP，没有税务报送和隐私
 | L5 止血开关 | 单市场暂停（市场 `halted` 拒绝新单）、全站 / 单资产提币暂停、API 写入冻结（只读模式）；账本对账不平时自动暂停该资产提币 | `services/risk-service/src/application/control-switch-service.ts`、`services/ledger-service/src/application/reconciliation-breaker.ts`、`docs/security.md` 第 2.11 节 |
 
 关键观察：Demo最突出的两个缺口，环境变量私钥和阈值以下单人审批，分别对应本篇 P1 和 P3/P4。也就是说，案例库里出现最多的两类路径，正是Demo接入真实资产前必须补齐的缺口。
+
+## 下篇 · 风控实现 R01–R10
+
+[风控实现篇](../docs/risk-impl/README.md) 讲风控系统每个部件怎么写出来。每章末尾有「Demo 对照」一节，列出代码路径和运行方法；本表只给总览。第一期写了 R01、R04、R05、R08。
+
+| 章 | Demo 位置 | 实现情况 |
+|---|---|---|
+| [R01 风控系统全景与落地路线](../docs/risk-impl/R01-roadmap.md) | `services/risk-service`、`services/wallet-service` | 第一阶段（决策结构、决策日志、提币决策）已实现 |
+| [R04 规则引擎实现](../docs/risk-impl/R04-rule-engine.md) | `services/risk-service/src/domain/withdrawal-decision.ts` | 部分：规则是纯函数，带规则集版本，取最强动作；没有 DSL、配置表和回测 |
+| [R05 决策服务实现](../docs/risk-impl/R05-decision-service.md) | `services/risk-service/src/application/risk-decision-service.ts`、`sql/002_risk_decisions.sql` | 已实现：五种动作、原因码、决策日志、幂等、Fail-Closed |
+| [R08 场景实现：提币与账户](../docs/risk-impl/R08-withdrawal-account.md) | `services/wallet-service/src/application/wallet-application-service.ts`、`services/risk-service` 的 `POST /api/v1/risk/withdrawals/decide` | 提币：已实现 off / shadow / enforce 三档；账户：登录风险评分和挑战升级未实现 |
+
