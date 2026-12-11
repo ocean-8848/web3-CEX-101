@@ -22,7 +22,7 @@ for (const f of fs.readdirSync(path.join(repo, 'docs/chapters')).filter(f => f.e
   DOCS.push(['c' + f.slice(0, 2), 'docs/chapters/' + f, 'main']);
 for (const [dir, pre, group] of [['products', 'p', 'prod'], ['backstage', 'b', 'back'], ['engineering', 'e', 'eng'], ['risk-impl', 'r', 'eng']]) {
   DOCS.push([dir, `docs/${dir}/README.md`, group]);
-  for (const f of fs.readdirSync(path.join(repo, 'docs', dir)).filter(f => /^[PBR]\d\d-.*\.md$/.test(f)).sort())
+  for (const f of fs.readdirSync(path.join(repo, 'docs', dir)).filter(f => /^[PBER]\d\d-.*\.md$/.test(f)).sort())
     DOCS.push([pre + f.slice(1, 3), `docs/${dir}/${f}`, group]);
 }
 const byPath = Object.fromEntries(DOCS.map(([id, file]) => [file, id]));
