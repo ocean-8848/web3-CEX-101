@@ -1,5 +1,6 @@
 # 风控实现：把风控系统一块一块写出来
 
+> 本系列是 [工程实现](../engineering/README.md) 的第一部分。
 > 前置：[09 风控](../chapters/09-risk-control.md)、[B03 账户安全风控](../backstage/B03-account-security.md)、[B05 业务风控](../backstage/B05-business-risk.md)、[B08 实时风控平台工程](../backstage/B08-risk-platform.md)。
 > 本系列是 B08 的施工手册。B08 画出平台的总地图；R 系列讲每个部件怎么设计、怎么写、怎么验证、出错时怎么办。每章末尾的「Demo 对照」把设计对应到 [CEX Demo](../../practice/README.md) 的代码。
 

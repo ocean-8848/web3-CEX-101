@@ -206,7 +206,7 @@ const DATA = __DATA__;
 const { docs, nav, labs, mdMap } = DATA;
 const order = nav.flatMap(g => g.items);
 const groupName = Object.fromEntries(nav.map(g => [g.key, g.name]));
-const codeOf = id => id === 'home' ? '·' : id === 'guide' ? '规范' : id === 'products' ? 'P' : id === 'backstage' ? 'B' : id === 'risk-impl' ? 'R' : id.toUpperCase().replace(/^C/, '');
+const codeOf = id => id === 'home' ? '·' : id === 'guide' ? '规范' : id === 'products' ? 'P' : id === 'backstage' ? 'B' : id === 'engineering' ? 'E' : id === 'risk-impl' ? 'R' : id.toUpperCase().replace(/^C/, '');
 const shortTitle = t => t.replace(/^(\d\d|P\d\d|B\d\d)\s*/, '').replace(/^CEX 交易所系统学习材料（以币安为例）$/, '学习路径总览');
 
 // ---------- sidebar ----------

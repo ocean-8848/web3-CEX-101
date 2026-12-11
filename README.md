@@ -14,7 +14,8 @@ web3-CEX-101/
 │   ├── chapters/         主线 01–13 章
 │   ├── products/         下篇 · 产品深潜 P01–P11
 │   ├── backstage/        下篇 · 幕后核心 B01–B12
-│   ├── risk-impl/        下篇 · 风控实现 R01–R10（第一期：R01、R04、R05、R08）
+│   ├── engineering/      下篇 · 工程实现：总览
+│   ├── risk-impl/        工程实现 · 风控实现 R01–R10（第一期：R01、R04、R05、R08）
 │   └── WRITING-GUIDE.md  写作规范
 ├── interactive/          交互实验（HTML，浏览器直接打开）
 ├── slides/               讲解幻灯片 40 集（视频画面源文件）
@@ -56,8 +57,8 @@ flowchart TD
     subgraph L7["第七层 · 幕后核心：看不见的防线"]
         B["B01–B12 合规、安全、对账、风控、金库、应急、牌照、税务隐私、事故库"]
     end
-    subgraph L8["第八层 · 风控实现：把风控系统写出来"]
-        R["R01–R10 落地路线、规则引擎、决策服务、提币与账户（第一期）"]
+    subgraph L8["第八层 · 工程实现：把系统写出来"]
+        R["风控实现 R01–R10：落地路线、规则引擎、决策服务、提币与账户（第一期）"]
     end
     L1 --> L2 --> L3 --> L4 --> L5 --> L6 --> L7 --> L8
 ```
@@ -67,7 +68,7 @@ flowchart TD
 - 先读第一层，建立全局地图。后面每一章都是地图上的一个节点。
 - 第二层和第三层是交易所的"心脏"。资金正确性优先于交易速度。
 - 第四、五层依赖前面的概念。例如合约强平依赖账本、撮合和风控。
-- 第六、七、八层是"下篇"：第六层把主站每个产品拆成"底层逻辑卡"；第七层讲用户看不见、但决定交易所生死的系统；第八层是第七层风控部分的施工手册，每章对照 Demo 代码。
+- 第六、七、八层是"下篇"：第六层把主站每个产品拆成"底层逻辑卡"；第七层讲用户看不见、但决定交易所生死的系统；第八层是工程实现，讲系统怎么写出来，每章对照 Demo 代码，第一部分是风控实现。
 
 ## 2. 章节目录
 
@@ -120,7 +121,11 @@ flowchart TD
 | B11 | [安全工程](docs/backstage/B11-security-engineering.md) | — |
 | B12 | [安全事故案例库](docs/backstage/B12-incident-casebook.md) | [事故案例浏览器](interactive/incident-explorer.html) |
 
-### 下篇 · 风控实现（[docs/risk-impl/](docs/risk-impl/README.md)）
+### 下篇 · 工程实现（[docs/engineering/](docs/engineering/README.md)）
+
+工程实现按系统分部分。第一部分是风控实现。
+
+#### 风控实现 R01–R10（[docs/risk-impl/](docs/risk-impl/README.md)）
 
 | # | 主题 | 交互实验 |
 |---|---|---|
