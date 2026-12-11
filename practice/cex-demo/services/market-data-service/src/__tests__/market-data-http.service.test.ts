@@ -310,3 +310,143 @@ test("market-data service builds analytics view from longer intervals", async ()
   assert.equal(view.periods[0]?.priceChange, "250");
   assert.equal(view.periods[3]?.interval, "1w");
 });
+
+test("market-data service publishes trades without user, account or fee fields", async () => {
+  let savedTrades: MarketDataTrade[] = [];
+  const service = new MarketDataHttpService({
+    orderClient: {
+      async listOrders() {
+        return [];
+      },
+      async listTrades() {
+        return [
+          {
+            tradeId: "trade-9",
+            market: "BTC-USDT",
+            price: "65000",
+            quantity: "0.5",
+            makerOrderId: "maker-9",
+            takerOrderId: "taker-9",
+            buyerOrderId: "maker-9",
+            sellerOrderId: "taker-9",
+            buyerUserId: "user-victim",
+            sellerUserId: "user-other",
+            buyerAccountId: "acct-victim",
+            sellerAccountId: "acct-other",
+            buyerFeeRate: "0.001",
+            sellerFeeRate: "0.002",
+            buyerFeeTier: "VIP3",
+            sellerFeeTier: "VIP0",
+            executionId: "exec-1",
+            replayCursor: "cursor-1",
+            executedAt: new Date().toISOString()
+          }
+        ];
+      }
+    },
+    snapshotStore: {
+      async getTicker() {
+        return null;
+      },
+      async saveTicker() {},
+      async getDepth() {
+        return null;
+      },
+      async saveDepth() {},
+      async getRecentTrades() {
+        return null;
+      },
+      async saveRecentTrades(_market, trades) {
+        savedTrades = trades;
+      }
+    },
+    analyticsWriter: {
+      async recordSnapshot() {}
+    }
+  });
+
+  const trades = await service.getRecentTrades("BTC-USDT", 10);
+  assert.equal(trades.length, 1);
+  assert.deepEqual(Object.keys(trades[0] ?? {}).sort(), [
+    "executedAt",
+    "makerOrderId",
+    "market",
+    "price",
+    "quantity",
+    "takerOrderId",
+    "takerSide",
+    "tradeId"
+  ]);
+  assert.equal(trades[0]?.takerSide, "sell");
+  const published = JSON.stringify(trades);
+  for (const secret of ["user-victim", "acct-victim", "VIP3", "0.002", "exec-1", "cursor-1"]) {
+    assert.equal(published.includes(secret), false, `public trades leaked ${secret}`);
+  }
+  assert.equal(JSON.stringify(savedTrades).includes("acct-victim"), false);
+});
+
+test("market-data service strips private fields from trades already in the cache", async () => {
+  const cached = [
+    {
+      tradeId: "trade-old",
+      market: "BTC-USDT",
+      price: "64000",
+      quantity: "1",
+      makerOrderId: "m",
+      takerOrderId: "t",
+      buyerUserId: "user-cached",
+      buyerAccountId: "acct-cached",
+      executedAt: new Date().toISOString()
+    }
+  ] as unknown as MarketDataTrade[];
+  const ticker: MarketDataTicker = {
+    market: "BTC-USDT",
+    lastPrice: "64000",
+    openPrice24h: "64000",
+    highPrice24h: "64000",
+    lowPrice24h: "64000",
+    priceChange24h: "0",
+    volume24h: "1",
+    quoteVolume24h: "64000",
+    tradeCount24h: 1,
+    updatedAt: new Date().toISOString()
+  };
+  const depth: MarketDataDepthSnapshot = {
+    market: "BTC-USDT",
+    bids: [],
+    asks: [],
+    updatedAt: new Date().toISOString()
+  };
+  const service = new MarketDataHttpService({
+    orderClient: {
+      async listOrders() {
+        return [];
+      },
+      async listTrades() {
+        return [];
+      }
+    },
+    snapshotStore: {
+      async getTicker() {
+        return ticker;
+      },
+      async saveTicker() {},
+      async getDepth() {
+        return depth;
+      },
+      async saveDepth() {},
+      async getRecentTrades() {
+        return cached;
+      },
+      async saveRecentTrades() {}
+    },
+    analyticsWriter: {
+      async recordSnapshot() {}
+    }
+  });
+
+  const trades = await service.getRecentTrades("BTC-USDT", 10);
+  const published = JSON.stringify(trades);
+  assert.equal(published.includes("user-cached"), false);
+  assert.equal(published.includes("acct-cached"), false);
+});

@@ -123,7 +123,7 @@ stateDiagram-v2
 ```sql
 CREATE TABLE spot_orders (
     order_id         uuid PRIMARY KEY,
-    idempotency_key  text NOT NULL UNIQUE,     -- 订单幂等键，见 3.4
+    idempotency_key  text NOT NULL,            -- 订单幂等键，UNIQUE (user_id, idempotency_key)，见 3.4
     trace_id         text NOT NULL,            -- 业务追踪号，见 3.9
     otel_trace_id    text,                     -- OpenTelemetry trace id
     user_id          text NOT NULL,
@@ -163,7 +163,7 @@ CREATE TABLE spot_orders (
 | 层 | 键 | 作用域 | 存储 | 防什么 | 漏什么 |
 |---|---|---|---|---|---|
 | 网关 | 请求头 `Idempotency-Key` | 当前主体（认证方式 + 用户 + 会话或 API Key）+ 键 | Redis，`SET NX`，默认保留 1 小时 | 客户端重试；返回第一次的状态码和响应体 | 键过期后的重试；换一个会话重试 |
-| 订单服务 | 请求体 `idempotencyKey` | 全局 | 订单表唯一约束 | 网关层漏掉的重试；内部调用方的重试 | 并发同键（见下文） |
+| 订单服务 | 请求体 `idempotencyKey` | 用户 + 键 | 订单表唯一约束 `(user_id, idempotency_key)` | 网关层漏掉的重试；内部调用方的重试 | 同一用户用旧键下另一笔单（见下文） |
 
 网关层的处理逻辑：
 
@@ -174,9 +174,12 @@ CREATE TABLE spot_orders (
 5. 如果键已存在但指纹不同，返回 `409`。同一个键不能用来下两笔不同的单。
 6. 如果键已存在且状态为 `in_progress`，返回 `409`。第一次请求还没结束。
 
-订单服务层的处理逻辑：收到请求后，先按 `idempotencyKey` 查订单表。查到就返回已有订单，包括已经 `rejected` 的订单。
+订单服务层的处理逻辑：
 
-> ⚠️ 警告：订单幂等键如果是全局唯一、不带用户维度，就依赖客户端生成不会撞车的键（例如 UUID）。两个用户用了同一个键时，后者会拿到前者的订单。生产建议：用 `UNIQUE (user_id, client_order_id)`，查询时也带上 `user_id`。
+1. 收到请求后，先按 `userId + idempotencyKey` 查订单表。查到就返回已有订单，包括已经 `rejected` 的订单。
+2. 没查到就插入新订单。两个并发请求可能都走到这一步：后到的一个会撞上唯一约束（Postgres 错误码 `23505`）。仓储把它转成 `DuplicateOrderIdempotencyKeyError`，订单服务重新读出先写入的订单并返回，而不是报 500。后到的请求没有冻结任何资金。
+
+> ⚠️ 警告：订单幂等键一定要带用户维度。如果只按键全局唯一，两个用户碰巧用了同一个键，后者会拿到前者的订单，包括对方的账户 ID、价格和数量。Demo 的 `002_idempotency_per_user.sql` 把约束改成 `UNIQUE (user_id, idempotency_key)`，查询也带上 `user_id`。
 
 > 💡 注意："先查再插"在并发下有窗口：两个同键请求可能都查不到，然后都去插入。唯一约束保证只有一个成功，另一个会报错。生产建议：捕获唯一约束冲突后回读已有订单并返回它，而不是返回 500。
 
@@ -461,7 +464,7 @@ stateDiagram-v2
 |---|---|---|
 | 订单状态 | [`packages/domain/src/index.ts`](../../practice/cex-demo/packages/domain/src/index.ts) 的 `OrderStatus` | 8 个状态，与第 3.2 节一致 |
 | 下单、撤单、止损触发编排 | [`services/order-service/src/application/order-application-service.ts`](../../practice/cex-demo/services/order-service/src/application/order-application-service.ts) | `createOrder`、`cancelOrder`、`triggerStopOrders`、`executeOrder`、`rejectBeforeMatching` |
-| 订单表 | [`services/order-service/sql/001_schema.sql`](../../practice/cex-demo/services/order-service/sql/001_schema.sql) | `spot_orders`，`idempotency_key` 唯一约束；`spot_order_recovery_jobs` |
+| 订单表 | [`services/order-service/sql/001_schema.sql`](../../practice/cex-demo/services/order-service/sql/001_schema.sql)、[`002_idempotency_per_user.sql`](../../practice/cex-demo/services/order-service/sql/002_idempotency_per_user.sql) | `spot_orders`，`(user_id, idempotency_key)` 唯一约束；`spot_order_recovery_jobs` |
 | 比较交换 | [`services/order-service/src/infrastructure/postgres-order-repository.ts`](../../practice/cex-demo/services/order-service/src/infrastructure/postgres-order-repository.ts) 的 `saveOrderIfStatus` | 止损触发和止损撤单 |
 | 止损触发 | [`stop-order-trigger.ts`](../../practice/cex-demo/services/order-service/src/application/stop-order-trigger.ts)、[`stop-order-trigger-worker.ts`](../../practice/cex-demo/services/order-service/src/application/stop-order-trigger-worker.ts)、[`stop-trigger-gate.ts`](../../practice/cex-demo/services/order-service/src/application/stop-trigger-gate.ts) | 规则是纯函数；worker 跳过重叠的轮次；暂缓原因 `market_halted`、`market_delisted`、`api_write_frozen` |
 | 恢复队列 | [`order-recovery-worker.ts`](../../practice/cex-demo/services/order-service/src/application/order-recovery-worker.ts) | 认领、续租、死信、执行记录 |
@@ -485,7 +488,7 @@ stateDiagram-v2
 
 与生产的差距：
 
-- 订单幂等键全局唯一，没有用户维度；并发同键时由唯一约束兜底，第二个请求报错而不是返回已有订单（第 3.4 节）。
+- 订单幂等键没有有效期，也不比对请求内容。同一用户隔天用同一个键下另一笔单，订单服务返回旧订单；只有在网关的 1 小时窗口内，指纹不同才会得到 409（第 3.4 节）。
 - 没有 `expired` 状态，没有改单接口，没有 GTD（指定时间失效）订单。
 - 恢复 worker 默认不在 HTTP 进程里定时运行（`ORDER_RECOVERY_RUN_FOREVER` 为 `true` 才启动）。可以用 `pnpm --filter @web3-cex/order-service recover` 单独运行，或调运维接口 `POST /api/v1/orders/ops/recovery-jobs/process`。
 - 订单服务默认异步结算（`ORDER_SETTLEMENT_MODE` 不为 `sync` 时），结算由结算服务消费 Redis Stream 完成。

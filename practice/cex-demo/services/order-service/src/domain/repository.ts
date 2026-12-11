@@ -20,7 +20,8 @@ import type {
 export interface OrderRepository {
   withTransaction<T>(operation: (repository: OrderRepository) => Promise<T>): Promise<T>;
   findOrderById(orderId: string): Promise<SpotOrderRecord | null>;
-  findOrderByIdempotencyKey(idempotencyKey: string): Promise<SpotOrderRecord | null>;
+  /** Idempotency keys are scoped per user: the same key from two users is two orders. */
+  findOrderByIdempotencyKey(userId: string, idempotencyKey: string): Promise<SpotOrderRecord | null>;
   saveOrder(order: SpotOrderRecord): Promise<void>;
   /**
    * Compare-and-set: saves `order` only while the stored status is still

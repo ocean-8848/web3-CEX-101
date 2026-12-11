@@ -1,6 +1,7 @@
 import type { SpotMarket } from "@web3-cex/domain";
 import type { Pool } from "pg";
 
+import { DuplicateOrderIdempotencyKeyError } from "../domain/errors.js";
 import type { OrderRepository } from "../domain/repository.js";
 import type {
   ClaimSpotOrderRecoveryJobCommand,
@@ -169,15 +170,29 @@ export class PostgresOrderRepository implements OrderRepository {
     return result.rows.map(mapTrade);
   }
 
-  async findOrderByIdempotencyKey(idempotencyKey: string): Promise<SpotOrderRecord | null> {
+  async findOrderByIdempotencyKey(
+    userId: string,
+    idempotencyKey: string
+  ): Promise<SpotOrderRecord | null> {
     const result = await this.db.query<OrderRow>(
-      `select * from spot_orders where idempotency_key = $1`,
-      [idempotencyKey]
+      `select * from spot_orders where user_id = $1 and idempotency_key = $2`,
+      [userId, idempotencyKey]
     );
     return result.rows[0] ? mapOrder(result.rows[0]) : null;
   }
 
   async saveOrder(order: SpotOrderRecord): Promise<void> {
+    try {
+      await this.insertOrUpdateOrder(order);
+    } catch (error) {
+      if (isIdempotencyKeyUniqueViolation(error)) {
+        throw new DuplicateOrderIdempotencyKeyError(order.userId, order.idempotencyKey);
+      }
+      throw error;
+    }
+  }
+
+  private async insertOrUpdateOrder(order: SpotOrderRecord): Promise<void> {
     await this.db.query(
       `insert into spot_orders (
          order_id, idempotency_key, trace_id, user_id, account_id, market, side, type,
@@ -863,4 +878,20 @@ function mapAutomationExecution(
     completedAt: new Date(row.completed_at).toISOString(),
     durationMs: row.duration_ms
   };
+}
+
+/** unique_violation (23505) on spot_orders (user_id, idempotency_key). */
+function isIdempotencyKeyUniqueViolation(error: unknown): boolean {
+  if (!error || typeof error !== "object") {
+    return false;
+  }
+  const { code, constraint, detail } = error as {
+    code?: string;
+    constraint?: string;
+    detail?: string;
+  };
+  return (
+    code === "23505" &&
+    (constraint?.includes("idempotency_key") === true || detail?.includes("idempotency_key") === true)
+  );
 }

@@ -47,6 +47,15 @@ export class CustodyApplicationService {
 
     const existing = await this.repository.findTransferByIdempotencyKey(command.idempotencyKey);
     if (existing) {
+      // A replay of a failed broadcast must not hand the failed record back as
+      // if it had gone out: send it through the guarded retry path instead
+      // (max attempts, never after broadcasted or confirmed).
+      if (existing.status === "failed") {
+        return this.retryTransfer({
+          custodyTransferId: existing.custodyTransferId,
+          reason: "createTransfer replayed after a failed broadcast"
+        });
+      }
       return this.getRequiredTransfer(existing.custodyTransferId);
     }
 

@@ -23,7 +23,7 @@ import {
 } from "@web3-cex/domain";
 import { currentTraceId } from "@web3-cex/telemetry";
 
-import { OrderServiceError } from "../domain/errors.js";
+import { DuplicateOrderIdempotencyKeyError, OrderServiceError } from "../domain/errors.js";
 import type {
   LedgerOrderClient,
   MatchingEngineClient,
@@ -121,7 +121,11 @@ export class OrderApplicationService {
   }
 
   async createOrder(command: CreateSpotOrderCommand): Promise<SpotOrderRecord> {
-    const existing = await this.repository.findOrderByIdempotencyKey(command.idempotencyKey);
+    // Keys are scoped per user: another user's order with the same key is not a replay.
+    const existing = await this.repository.findOrderByIdempotencyKey(
+      command.userId,
+      command.idempotencyKey
+    );
     if (existing) {
       return existing;
     }
@@ -170,7 +174,22 @@ export class OrderApplicationService {
       ...(isStop && command.triggerPrice ? { triggerPrice: command.triggerPrice } : {})
     };
 
-    await this.repository.saveOrder(order);
+    try {
+      await this.repository.saveOrder(order);
+    } catch (error) {
+      // A concurrent request from the same user saved this key first: replay its
+      // order instead of failing with a unique-violation 500.
+      if (error instanceof DuplicateOrderIdempotencyKeyError) {
+        const winner = await this.repository.findOrderByIdempotencyKey(
+          command.userId,
+          command.idempotencyKey
+        );
+        if (winner) {
+          return winner;
+        }
+      }
+      throw error;
+    }
 
     try {
       await this.ledgerClient.freezeBalance({

@@ -101,6 +101,15 @@ Demo 的公共 WebSocket 消息（字段与代码一致）：
 { "type": "error", "code": "MARKET_REQUIRED", "message": "market is required before subscribing" }
 ```
 
+`trades` 频道和 `GET /trades` 只发公开字段：
+
+```json
+{ "tradeId": "…", "market": "ETH-USDT", "price": "2000", "quantity": "0.5",
+  "makerOrderId": "…", "takerOrderId": "…", "takerSide": "sell", "executedAt": "…" }
+```
+
+order-service 的成交记录还带买卖双方的用户 ID、账户 ID、费率和费率档位。行情服务用 `toPublicTrade` 把它们去掉：从 order-service 读入时过滤一次，从 Redis 读缓存时再过滤一次，这样旧缓存也不会漏出去。公共频道的字段要按白名单挑，不要继承内部类型再删字段，因为内部类型以后加的字段会自动跟着出去。
+
 Demo 的每条 `depth` 消息都是一份完整快照。客户端收到后直接替换本地状态，所以不需要序号。
 
 生产系统推送增量，消息必须带序号（生产建议）：
@@ -366,7 +375,7 @@ flowchart TD
 - **深度不完整**。`buildDepthSnapshot` 请求 500 条订单，但 order-service 的 Postgres 仓储把 `limit` 截到 200，并按 `created_at` 倒序返回全部状态的订单。比最近 200 条订单更早的挂单不会出现在深度里。
 - **Ticker 只看最近 200 笔成交**。24 小时内成交超过 200 笔时，`volume24h`、`highPrice24h`、`openPrice24h` 偏离真实值。K 线回退路径同样受这个上限影响。
 - **K 线成交量会被重复计算**。每次刷新都把最近成交整批写入 `market_data_trade_snapshots`（MergeTree，不去重），物化视图按插入累加 `base_volume` 和 `trade_count`。读请求在缓存未命中时也会触发写入。
-- **公共成交带私有字段**。`MarketDataTrade` 直接继承内部 `Trade`，`/trades` 和 `trades` 频道把 `buyerUserId`、`sellerUserId`、`buyerAccountId`、`sellerAccountId` 和费率原样返回。
+- **公共成交仍带订单 ID**。`makerOrderId` 和 `takerOrderId` 还在公共成交里（K 线写入 ClickHouse 时要用）。生产系统通常只发成交 ID 和主动方方向，订单 ID 留在私有频道。
 - **推送在循环里计算**。`pushTradingEvent` 对每个连接逐频道读缓存、逐条编码；没有合并、没有慢消费者处理、没有服务端心跳和消息限速。
 - **WebSocket 不校验市场**。订阅时 `market` 直接写入连接状态；不支持的市场会让 `getTicker` 抛异常，而 `handleMessage` 的调用没有捕获它。
 - **事件至多一次**。Pub/Sub 断开期间的事件不补读。order-service 发布失败也只记日志（`order event publish failed`）。

@@ -276,3 +276,85 @@ test("syncTransferStatus marks a broadcasted transfer confirmed", async () => {
   assert.equal(synced.attempts?.length, 2);
   assert.equal(synced.attempts?.[1]?.action, "sync_status");
 });
+
+test("createTransfer replayed after a failed broadcast retries instead of returning the failed record", async () => {
+  let createCalls = 0;
+  const service = new CustodyApplicationService(
+    new InMemoryCustodyRepository(),
+    createProvider({
+      async createTransfer() {
+        createCalls += 1;
+        if (createCalls === 1) {
+          throw new CustodyError("PROVIDER_BROADCAST_FAILED", "temporary RPC failure");
+        }
+        return {
+          providerName: "mock-custody",
+          providerTransferId: "provider-transfer-replay",
+          status: "broadcasted",
+          txHash: "0xdddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+        };
+      }
+    }),
+    {
+      now: () => new Date("2026-03-08T00:00:00.000Z"),
+      createId: (() => {
+        let counter = 0;
+        return () => `custody-id-${++counter}`;
+      })(),
+      maxBroadcastAttempts: 2,
+      retryDelayMs: 60_000
+    }
+  );
+  const command = {
+    referenceId: "withdrawal-replay",
+    assetCode: "USDT" as const,
+    network: "ethereum" as const,
+    toAddress: "0x4444444444444444444444444444444444444444",
+    amount: "25",
+    fee: "0.5",
+    idempotencyKey: "withdrawal:withdrawal-replay"
+  };
+
+  await assert.rejects(() => service.createTransfer(command), /temporary RPC failure/);
+
+  const replayed = await service.createTransfer(command);
+  assert.equal(replayed.custodyTransferId, "custody-id-1", "same transfer, no second record");
+  assert.equal(replayed.status, "broadcasted");
+  assert.equal(replayed.txHash, "0xdddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd");
+  assert.equal(replayed.attemptCount, 2);
+  assert.equal(replayed.attempts?.[1]?.action, "retry");
+
+  // Once broadcasted, a further replay returns the record and calls nothing.
+  const again = await service.createTransfer(command);
+  assert.equal(again.status, "broadcasted");
+  assert.equal(createCalls, 2);
+});
+
+test("createTransfer replay of a failed transfer stops at max broadcast attempts", async () => {
+  const service = new CustodyApplicationService(
+    new InMemoryCustodyRepository(),
+    createProvider({
+      async createTransfer() {
+        throw new CustodyError("PROVIDER_BROADCAST_FAILED", "RPC down");
+      }
+    }),
+    {
+      now: () => new Date("2026-03-08T00:00:00.000Z"),
+      createId: () => "custody-id-max",
+      maxBroadcastAttempts: 1,
+      retryDelayMs: 60_000
+    }
+  );
+  const command = {
+    referenceId: "withdrawal-max",
+    assetCode: "USDT" as const,
+    network: "ethereum" as const,
+    toAddress: "0x5555555555555555555555555555555555555555",
+    amount: "25",
+    fee: "0.5",
+    idempotencyKey: "withdrawal:withdrawal-max"
+  };
+
+  await assert.rejects(() => service.createTransfer(command), /RPC down/);
+  await assert.rejects(() => service.createTransfer(command), /exhausted max broadcast attempts/);
+});

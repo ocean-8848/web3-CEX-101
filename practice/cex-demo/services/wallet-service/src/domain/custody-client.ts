@@ -15,5 +15,11 @@ export interface CustodyClient {
     custodyRequestId: string;
     providerName: string;
     txHash: string;
+    /**
+     * Custody's own status for the transfer. Only "broadcasted" or "confirmed"
+     * with a txHash means the funds went out; "accepted" (still in flight) and
+     * "failed" mean the withdrawal must stay approved.
+     */
+    status?: string;
   }>;
 }

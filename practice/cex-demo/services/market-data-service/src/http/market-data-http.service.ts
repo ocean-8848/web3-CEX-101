@@ -32,6 +32,7 @@ import type {
   MarketDataTicker,
   MarketDataTrade
 } from "../domain/types.js";
+import { toPublicTrade } from "../domain/types.js";
 import { HttpOrderClient } from "../infrastructure/http-order-client.js";
 import { ClickHouseMarketDataAnalyticsWriter } from "../infrastructure/market-data-clickhouse.js";
 import {
@@ -191,7 +192,8 @@ export class MarketDataHttpService implements OnModuleInit, OnModuleDestroy {
   async getRecentTrades(market: SpotMarket, limit = 50): Promise<MarketDataTrade[]> {
     this.assertMarket(market);
     const snapshot = await this.loadOrRefreshSnapshot(market, "read:trades");
-    return snapshot.trades.slice(0, limit);
+    // Re-map on read too, so a cache written before this change never leaks.
+    return snapshot.trades.slice(0, limit).map(toPublicTrade);
   }
 
   async getKlines(
@@ -308,11 +310,13 @@ export class MarketDataHttpService implements OnModuleInit, OnModuleDestroy {
   }
 
   private async loadTrades(market: SpotMarket, limit: number): Promise<MarketDataTrade[]> {
-    return this.orderClient.listTrades({
+    const trades = await this.orderClient.listTrades({
       market,
       limit,
       offset: 0
     });
+    // Public feed: never pass buyer/seller user ids, account ids or fee data on.
+    return trades.map(toPublicTrade);
   }
 
   private filterRecentTrades(trades: MarketDataTrade[]): MarketDataTrade[] {

@@ -1,5 +1,6 @@
 import type { SpotMarket } from "@web3-cex/domain";
 
+import { DuplicateOrderIdempotencyKeyError } from "../domain/errors.js";
 import type { OrderRepository } from "../domain/repository.js";
 import type {
   ClaimSpotOrderRecoveryJobCommand,
@@ -48,14 +49,23 @@ export class InMemoryOrderRepository implements OrderRepository {
       .map((trade) => ({ ...trade }));
   }
 
-  async findOrderByIdempotencyKey(idempotencyKey: string): Promise<SpotOrderRecord | null> {
-    const orderId = this.idempotency.get(idempotencyKey);
+  async findOrderByIdempotencyKey(
+    userId: string,
+    idempotencyKey: string
+  ): Promise<SpotOrderRecord | null> {
+    const orderId = this.idempotency.get(idempotencyScope(userId, idempotencyKey));
     return orderId ? this.orders.get(orderId) ?? null : null;
   }
 
   async saveOrder(order: SpotOrderRecord): Promise<void> {
+    const scope = idempotencyScope(order.userId, order.idempotencyKey);
+    const owner = this.idempotency.get(scope);
+    // Same rule as the (user_id, idempotency_key) unique constraint in Postgres.
+    if (owner && owner !== order.orderId) {
+      throw new DuplicateOrderIdempotencyKeyError(order.userId, order.idempotencyKey);
+    }
     this.orders.set(order.orderId, order);
-    this.idempotency.set(order.idempotencyKey, order.orderId);
+    this.idempotency.set(scope, order.orderId);
   }
 
   async saveOrderIfStatus(
@@ -376,4 +386,8 @@ function paginate<T>(items: T[], limit?: number, offset?: number): T[] {
   const normalizedOffset = Math.max(Math.trunc(offset ?? 0), 0);
   const normalizedLimit = Math.max(Math.trunc(limit ?? items.length), 0);
   return items.slice(normalizedOffset, normalizedOffset + normalizedLimit);
+}
+
+function idempotencyScope(userId: string, idempotencyKey: string): string {
+  return `${userId}\u0000${idempotencyKey}`;
 }

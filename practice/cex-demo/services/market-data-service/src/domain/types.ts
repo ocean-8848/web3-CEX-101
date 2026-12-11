@@ -26,7 +26,48 @@ export interface MarketDataDepthSnapshot {
   updatedAt: string;
 }
 
-export interface MarketDataTrade extends Trade {}
+/**
+ * A trade as the public market-data feed publishes it.
+ *
+ * Order-service trades carry buyer and seller user ids, account ids, fee rates
+ * and fee tiers. None of that is public, so the feed keeps only what any
+ * visitor may see: price, size, time, the two order ids and the taker side.
+ */
+export interface MarketDataTrade {
+  tradeId: string;
+  market: string;
+  price: string;
+  quantity: string;
+  makerOrderId: string;
+  takerOrderId: string;
+  takerSide?: OrderSide;
+  executedAt: string;
+}
+
+/** Strip a full order-service trade down to its public fields. */
+export function toPublicTrade(trade: Trade | MarketDataTrade): MarketDataTrade {
+  const full = trade as Trade & { takerSide?: OrderSide };
+  const takerSide: OrderSide | undefined =
+    full.takerSide ??
+    (full.sellerOrderId && full.takerOrderId === full.sellerOrderId
+      ? "sell"
+      : full.buyerOrderId && full.takerOrderId === full.buyerOrderId
+        ? "buy"
+        : undefined);
+  const result: MarketDataTrade = {
+    tradeId: trade.tradeId,
+    market: trade.market,
+    price: trade.price,
+    quantity: trade.quantity,
+    makerOrderId: trade.makerOrderId,
+    takerOrderId: trade.takerOrderId,
+    executedAt: trade.executedAt
+  };
+  if (takerSide) {
+    result.takerSide = takerSide;
+  }
+  return result;
+}
 
 export type MarketDataKlineInterval = "1m" | "5m" | "15m" | "1h" | "4h" | "1d" | "1w";
 
@@ -80,11 +121,12 @@ export interface MarketDataOrderClient {
     limit?: number;
     offset?: number;
   }): Promise<MarketDataOrderRecord[]>;
+  /** Full order-service trades; the service strips them with toPublicTrade. */
   listTrades(query: {
     market?: SpotMarket;
     limit?: number;
     offset?: number;
-  }): Promise<MarketDataTrade[]>;
+  }): Promise<Trade[]>;
 }
 
 export interface MarketDataEventSubscriber {

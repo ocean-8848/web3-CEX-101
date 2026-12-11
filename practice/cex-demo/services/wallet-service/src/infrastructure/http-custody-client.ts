@@ -7,6 +7,7 @@ interface CustodyTransferResponse {
   custodyTransferId: string;
   providerName: string;
   txHash: string;
+  status?: string;
 }
 
 export class HttpCustodyClient implements CustodyClient {
@@ -16,6 +17,7 @@ export class HttpCustodyClient implements CustodyClient {
     custodyRequestId: string;
     providerName: string;
     txHash: string;
+    status?: string;
   }> {
     const path = "/api/v1/custody/transfers";
     const body = JSON.stringify({
@@ -53,7 +55,8 @@ export class HttpCustodyClient implements CustodyClient {
     return {
       custodyRequestId: payload.custodyTransferId,
       providerName: payload.providerName,
-      txHash: payload.txHash
+      txHash: payload.txHash,
+      ...(payload.status ? { status: payload.status } : {})
     };
   }
 }

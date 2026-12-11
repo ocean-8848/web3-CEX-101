@@ -1,9 +1,8 @@
-import type { SpotMarket } from "@web3-cex/domain";
+import type { SpotMarket, Trade } from "@web3-cex/domain";
 
 import type {
   MarketDataOrderClient,
-  MarketDataOrderRecord,
-  MarketDataTrade
+  MarketDataOrderRecord
 } from "../domain/types.js";
 import { buildInternalServiceHeaders } from "./internal-service-request.js";
 
@@ -22,7 +21,7 @@ export class HttpOrderClient implements MarketDataOrderClient {
     market?: SpotMarket;
     limit?: number;
     offset?: number;
-  }): Promise<MarketDataTrade[]> {
+  }): Promise<Trade[]> {
     return this.fetchJson(`/api/v1/trades?${toQuery(query)}`);
   }
 
