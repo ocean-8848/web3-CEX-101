@@ -2088,7 +2088,7 @@ function assertCustodyBroadcasted(transfer: { txHash?: string; status?: string; 
   const sent = status === undefined || status === "broadcasted" || status === "confirmed";
   if (!sent || !transfer.txHash || transfer.txHash.trim() === "") {
     throw new WalletError(
-      "CUSTODY_TRANSFER_NOT_BROADCASTED",
+      "CUSTODY_TRANSFER_FAILED",
       `Custody transfer ${transfer.custodyRequestId} is ${status ?? "missing a txHash"}; the withdrawal stays approved`
     );
   }

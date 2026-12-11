@@ -89,7 +89,7 @@ test("the same idempotency key from two users creates two orders", async () => {
   assert.notEqual(second.orderId, first.orderId);
   assert.equal(second.userId, "user-b");
   assert.equal(second.accountId, "acct-b");
-  assert.deepEqual(freezes, ["acct-a:id-1", "acct-b:id-2"]);
+  assert.deepEqual(freezes, [`acct-a:${first.orderId}`, `acct-b:${second.orderId}`]);
 
   // A real retry by the same user still replays the original order.
   const replay = await service.createOrder(command("user-a", "acct-a"));

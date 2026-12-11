@@ -68,7 +68,7 @@ test("rebroadcast keeps the withdrawal approved when custody replays a failed tr
         withdrawalId: "withdrawal-failed-replay",
         requestedBy: "ops-operator"
       }),
-    /CUSTODY_TRANSFER_NOT_BROADCASTED|is failed/
+    /is failed; the withdrawal stays approved/
   );
 
   const after = await service.getWithdrawal("withdrawal-failed-replay");
